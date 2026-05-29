@@ -1,8 +1,8 @@
-# Multiple Window 3D Scene
+# Células Mutáveis
 
 Cena 3D interativa que se estende por múltiplas janelas do browser. Cada janela renderiza sua parte do espaço virtual — mover as janelas move os objetos no mundo.
 
-![Duas nebulas conectadas por plasma orgânico em diagonal](images/Captura%20de%20tela%20de%202026-05-29%2013-54-33.png)
+![Duas nebulas conectadas por plasma orgânico em diagonal](images/nebula-nebula-plasma-diagonal.png)
 
 ---
 
@@ -18,8 +18,8 @@ Cena 3D interativa que se estende por múltiplas janelas do browser. Cada janela
 ## Setup
 
 ```bash
-# Clone ou baixe o projeto
-cd multipleWindow3dScene
+git clone https://github.com/Giuseph66/celulas_mutaveis.git
+cd celulas_mutaveis
 
 # Inicie um servidor HTTP local (Live Server do VS Code ou):
 python3 -m http.server 8080
@@ -43,11 +43,11 @@ Abra **2 ou mais janelas separadas** (`Ctrl+N`) e mova-as pela tela.
 | `cube` | Hipercubo 4D (tesserato) girando em 5 planos simultâneos |
 | `agua` | Esfera de água com ondulação de superfície + fluxos helicoidais |
 
-![Nebula verde + nebula vermelha lado a lado com plasma horizontal](images/Captura%20de%20tela%20de%202026-05-29%2013-54-52.png)
+![Nebula verde + nebula vermelha com plasma horizontal lado a lado](images/nebula-nebula-plasma-horizontal.png)
 
-![Nebula verde + ameba vermelha conectadas por plasma orgânico](images/Captura%20de%20tela%20de%202026-05-29%2013-55-02.png)
+![Nebula verde + ameba vermelha conectadas por plasma orgânico](images/nebula-ameba-plasma-organico.png)
 
-![Tesserato 4D + conexão helix + esfera água — três janelas](images/Captura%20de%20tela%20de%202026-05-29%2013-55-26.png)
+![Tesserato 4D + conexão helix DNA + esfera de água — três janelas](images/tesserato-helix-agua-3-janelas.png)
 
 ---
 
@@ -59,7 +59,7 @@ Abra **2 ou mais janelas separadas** (`Ctrl+N`) e mova-as pela tela.
 | `raio` | Relâmpagos fractais (depth 7, regenerados 60×/s) |
 | `helix` | Dupla hélice DNA girando com rungs perpendiculares |
 
-![Nebula verde + nebula vermelha com plasma orgânico — janelas sobrepostas](images/Captura%20de%20tela%20de%202026-05-29%2013-54-10.png)
+![Nebula verde + nebula vermelha com plasma — janelas sobrepostas](images/nebula-nebula-janelas-sobrepostas.png)
 
 ---
 
@@ -77,7 +77,7 @@ Cada janela escolhe seu próprio objeto independentemente. A conexão é global 
 ## Estrutura
 
 ```
-multipleWindow3dScene/
+celulas_mutaveis/
 ├── index.html          # Entry point
 ├── main.js             # Cena, UI, render loop (~139 linhas)
 ├── objects.js          # Tipos de objetos 3D (~190 linhas)
@@ -98,6 +98,4 @@ multipleWindow3dScene/
 ---
 
 *Inspirado em [bgstaal/multipleWindow3dScene](https://github.com/bgstaal/multipleWindow3dScene)*  
-*Expandido por Jesus Atou — Kali Linux, 2026*
-# celulas_mutaveis
-# celulas_mutaveis
+*Desenvolvido por Jesus Atou — Kali Linux, 2026*
