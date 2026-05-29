@@ -98,4 +98,4 @@ celulas_mutaveis/
 ---
 
 *Inspirado em [bgstaal/multipleWindow3dScene](https://github.com/bgstaal/multipleWindow3dScene)*  
-*Desenvolvido por Jesus Ateu — Kali Linux, 2026*
+*Desenvolvido por Giuseph Giangareli — Kali Linux, 2026*
