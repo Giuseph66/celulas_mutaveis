@@ -1,0 +1,677 @@
+import WindowManager from './WindowManager.js'
+
+const t = THREE;
+let camera, scene, renderer, world;
+let pixR = window.devicePixelRatio ? window.devicePixelRatio : 1;
+let winGroups   = [];
+let lightningGroups = [];
+let sceneOffsetTarget = {x: 0, y: 0};
+let sceneOffset       = {x: 0, y: 0};
+let thisWinId = null;
+let typeBtn   = null;
+
+const COLORS     = [0x00ffaa, 0xff2255, 0x33aaff, 0xffaa00, 0xcc44ff];
+const COLORS_CSS = ['#00ffaa', '#ff2255', '#33aaff', '#ffaa00', '#cc44ff'];
+
+let today = new Date();
+today.setHours(0,0,0,0);
+today = today.getTime();
+
+let windowManager, initialized = false;
+
+function getTime() { return (new Date().getTime() - today) / 1000.0; }
+
+// ── TESSERACT 4D ──────────────────────────────────────────────────────────────
+const V4 = [];
+for (let i = 0; i < 16; i++)
+	V4.push([(i&1)?1:-1,(i&2)?1:-1,(i&4)?1:-1,(i&8)?1:-1]);
+const E4 = [];
+for (let i = 0; i < 16; i++)
+	for (let j = i+1; j < 16; j++) { let d=i^j; if(d&&!(d&(d-1))) E4.push([i,j]); }
+
+function rotate4D(v, time, off) {
+	let [x,y,z,w]=v, T=time+off, c, s;
+	c=Math.cos(T*.71);s=Math.sin(T*.71);[x,w]=[x*c-w*s,x*s+w*c];
+	c=Math.cos(T*.53);s=Math.sin(T*.53);[y,z]=[y*c-z*s,y*s+z*c];
+	c=Math.cos(T*.37);s=Math.sin(T*.37);[z,w]=[z*c-w*s,z*s+w*c];
+	c=Math.cos(T*.29);s=Math.sin(T*.29);[x,y]=[x*c-y*s,x*s+y*c];
+	c=Math.cos(T*.19);s=Math.sin(T*.19);[y,w]=[y*c-w*s,y*s+w*c];
+	return [x,y,z,w];
+}
+function project4to3(x,y,z,w){let d=2.8-w,s=1.8/d;return[x*s,y*s,z*s];}
+
+function createTesseract(color, size, index) {
+	let group = new t.Group();
+	function makeTLines(opacity, scale) {
+		let geo = new t.BufferGeometry();
+		geo.setAttribute('position', new t.BufferAttribute(new Float32Array(E4.length*6),3));
+		let lines = new t.LineSegments(geo,
+			new t.LineBasicMaterial({color, transparent:true, opacity,
+				blending:t.AdditiveBlending, depthWrite:false}));
+		lines.userData.isTesseract = true;
+		lines.userData.scale = size * scale;
+		lines.userData.rotOffset = index * 2.1;
+		group.add(lines);
+	}
+	makeTLines(0.2, 1.1);
+	makeTLines(0.85, 1.0);
+
+	group.add(new t.Mesh(new t.SphereGeometry(size*.12,12,12),
+		new t.MeshBasicMaterial({color,transparent:true,opacity:.9,blending:t.AdditiveBlending,depthWrite:false})));
+	group.add(new t.Mesh(new t.SphereGeometry(size*.5,16,16),
+		new t.MeshBasicMaterial({color,transparent:true,opacity:.18,blending:t.AdditiveBlending,depthWrite:false,side:t.BackSide})));
+	group.add(new t.Mesh(new t.SphereGeometry(size*.9,16,16),
+		new t.MeshBasicMaterial({color,transparent:true,opacity:.06,blending:t.AdditiveBlending,depthWrite:false,side:t.BackSide})));
+
+	let pCount=2500, pPos=new Float32Array(pCount*3);
+	for(let i=0;i<pCount;i++){
+		let arm=i%4, r=.25+Math.pow(Math.random(),.6)*1.3;
+		let sp=Math.random()*Math.PI*2+arm*(Math.PI/2)+r*2.2;
+		pPos[i*3]=Math.cos(sp)*r*size*.85; pPos[i*3+1]=Math.sin(sp)*r*size*.85;
+		pPos[i*3+2]=(Math.random()-.5)*size*.25;
+	}
+	let gg=new t.BufferGeometry();
+	gg.setAttribute('position',new t.BufferAttribute(pPos,3));
+	let galaxy=new t.Points(gg,
+		new t.PointsMaterial({color,size:1.6,transparent:true,opacity:.45,blending:t.AdditiveBlending,depthWrite:false}));
+	galaxy.userData.isGalaxy=true; group.add(galaxy);
+
+	let vCount=600,vPos=new Float32Array(vCount*3);
+	for(let i=0;i<vCount;i++){
+		let theta=Math.random()*Math.PI*2,phi=Math.acos(2*Math.random()-1);
+		let r=Math.pow(Math.random(),.4)*size*.5;
+		vPos[i*3]=r*Math.sin(phi)*Math.cos(theta);
+		vPos[i*3+1]=r*Math.sin(phi)*Math.sin(theta);
+		vPos[i*3+2]=r*Math.cos(phi);
+	}
+	let vg=new t.BufferGeometry();
+	vg.setAttribute('position',new t.BufferAttribute(vPos,3));
+	let vortex=new t.Points(vg,
+		new t.PointsMaterial({color:0xffffff,size:1.2,transparent:true,opacity:.3,blending:t.AdditiveBlending,depthWrite:false}));
+	vortex.userData.isVortex=true; group.add(vortex);
+	return group;
+}
+
+function updateTesseract(group, time) {
+	group.children.forEach(child => {
+		if (!child.userData.isTesseract) return;
+		let sc=child.userData.scale, off=child.userData.rotOffset;
+		let pos=child.geometry.attributes.position.array;
+		let rot=V4.map(v=>rotate4D(v,time,off));
+		let proj=rot.map(([x,y,z,w])=>project4to3(x,y,z,w));
+		for(let e=0;e<E4.length;e++){
+			let[a,b]=E4[e],pa=proj[a],pb=proj[b];
+			pos[e*6]=pa[0]*sc;pos[e*6+1]=pa[1]*sc;pos[e*6+2]=pa[2]*sc;
+			pos[e*6+3]=pb[0]*sc;pos[e*6+4]=pb[1]*sc;pos[e*6+5]=pb[2]*sc;
+		}
+		child.geometry.attributes.position.needsUpdate=true;
+	});
+}
+
+// ── AMOEBA ────────────────────────────────────────────────────────────────────
+function createAmoeba(color, size) {
+	let group = new t.Group();
+
+	let geo = new t.SphereBufferGeometry(size, 22, 22);
+	let origPos = new Float32Array(geo.attributes.position.array);
+
+	// solid translucent fill
+	let fill = new t.Mesh(geo,
+		new t.MeshBasicMaterial({color, transparent:true, opacity:.1,
+			blending:t.AdditiveBlending, depthWrite:false, side:t.DoubleSide}));
+	fill.userData.isAmoeba = true;
+	fill.userData.origPos  = origPos;
+	fill.userData.size     = size;
+	group.add(fill);
+
+	// wireframe skin
+	let wire = new t.Mesh(geo,
+		new t.MeshBasicMaterial({color, transparent:true, opacity:.45,
+			wireframe:true, blending:t.AdditiveBlending, depthWrite:false}));
+	group.add(wire);
+
+	// bright core
+	group.add(new t.Mesh(new t.SphereGeometry(size*.1,12,12),
+		new t.MeshBasicMaterial({color,transparent:true,opacity:.9,blending:t.AdditiveBlending,depthWrite:false})));
+
+	// halo
+	group.add(new t.Mesh(new t.SphereGeometry(size*1.2,16,16),
+		new t.MeshBasicMaterial({color,transparent:true,opacity:.05,blending:t.AdditiveBlending,depthWrite:false,side:t.BackSide})));
+
+	// membrane particles — cloud just outside the surface
+	let pCount=1200, pPos=new Float32Array(pCount*3);
+	for(let i=0;i<pCount;i++){
+		let theta=Math.random()*Math.PI*2, phi=Math.acos(2*Math.random()-1);
+		let r=(1.0+Math.pow(Math.random(),3)*.5)*size;
+		pPos[i*3]=r*Math.sin(phi)*Math.cos(theta);
+		pPos[i*3+1]=r*Math.sin(phi)*Math.sin(theta);
+		pPos[i*3+2]=r*Math.cos(phi);
+	}
+	let pg=new t.BufferGeometry();
+	pg.setAttribute('position',new t.BufferAttribute(pPos,3));
+	group.add(new t.Points(pg,
+		new t.PointsMaterial({color,size:1.6,transparent:true,opacity:.35,blending:t.AdditiveBlending,depthWrite:false})));
+
+	return group;
+}
+
+function updateAmoeba(group, time, index) {
+	group.children.forEach(child => {
+		if (!child.userData.isAmoeba) return;
+		let pos=child.geometry.attributes.position.array;
+		let orig=child.userData.origPos;
+		for (let i=0;i<pos.length;i+=3){
+			let ox=orig[i],oy=orig[i+1],oz=orig[i+2];
+			let len=Math.sqrt(ox*ox+oy*oy+oz*oz)||1;
+			let nx=ox/len,ny=oy/len,nz=oz/len;
+			// organic displacement
+			let d = 1.0
+				+ Math.sin(nx*3.1+time*1.2+index*1.7)*.20
+				+ Math.sin(ny*2.7+time*0.9)*.16
+				+ Math.sin(nz*3.8+time*1.5)*.13
+				// pseudopod spikes
+				+ Math.max(0,Math.sin(nx*8+ny*6+time*1.3+index))*.26
+				+ Math.max(0,Math.cos(nz*9+nx*7+time*1.6))*.18;
+			pos[i]=nx*len*d; pos[i+1]=ny*len*d; pos[i+2]=nz*len*d;
+		}
+		child.geometry.attributes.position.needsUpdate=true;
+	});
+}
+
+// ── WATER ─────────────────────────────────────────────────────────────────────
+function createWater(color, size, index) {
+	let group = new t.Group();
+	group.userData.waterSize = size;
+
+	let geo = new t.SphereBufferGeometry(size*.72, 56, 56);
+	let origPos = new Float32Array(geo.attributes.position.array);
+	let body = new t.Mesh(geo,
+		new t.MeshBasicMaterial({color:0x66ddff,transparent:true,opacity:.22,
+			blending:t.AdditiveBlending,depthWrite:false,side:t.DoubleSide}));
+	body.userData.isWaterBody = true;
+	body.userData.origPos = origPos;
+	body.userData.index = index;
+	group.add(body);
+
+	let inner = new t.Mesh(new t.SphereGeometry(size*.36,32,32),
+		new t.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.2,
+			blending:t.AdditiveBlending,depthWrite:false,side:t.BackSide}));
+	inner.userData.isWaterCore = true;
+	group.add(inner);
+
+	let streamCount=7, streamPts=80;
+	for(let s=0;s<streamCount;s++){
+		let sg=new t.BufferGeometry();
+		sg.setAttribute('position',new t.BufferAttribute(new Float32Array(streamPts*3),3));
+		let line=new t.Line(sg,
+			new t.LineBasicMaterial({color:s%2?0xffffff:0x77ddff,transparent:true,
+				opacity:s%2?.28:.48,blending:t.AdditiveBlending,depthWrite:false}));
+		line.userData.isWaterStream = true;
+		line.userData.streamIndex = s;
+		line.userData.streamPts = streamPts;
+		group.add(line);
+	}
+
+	let rippleCount=4;
+	for(let r=0;r<rippleCount;r++){
+		let ring=new t.Mesh(new t.TorusGeometry(size*.2,1.4,8,120),
+			new t.MeshBasicMaterial({color:0xbbffff,transparent:true,opacity:.22,
+				blending:t.AdditiveBlending,depthWrite:false}));
+		ring.rotation.x=Math.PI*.5;
+		ring.userData.isWaterRipple = true;
+		ring.userData.rippleIndex = r;
+		group.add(ring);
+	}
+
+	let pCount=1200,pPos=new Float32Array(pCount*3);
+	for(let i=0;i<pCount;i++){
+		let a=Math.random()*Math.PI*2;
+		let r=size*(.18+Math.pow(Math.random(),.45)*.82);
+		let y=(Math.random()-.5)*size*.42;
+		pPos[i*3]=Math.cos(a)*r;
+		pPos[i*3+1]=y+Math.sin(a*3+index)*size*.08;
+		pPos[i*3+2]=Math.sin(a)*r*.42;
+	}
+	let pg=new t.BufferGeometry();
+	pg.setAttribute('position',new t.BufferAttribute(pPos,3));
+	let spray=new t.Points(pg,
+		new t.PointsMaterial({color:0x99ddff,size:1.8,transparent:true,opacity:.34,
+			blending:t.AdditiveBlending,depthWrite:false}));
+	spray.userData.isWaterSpray = true;
+	group.add(spray);
+
+	group.add(new t.Mesh(new t.SphereGeometry(size*1.05,32,32),
+		new t.MeshBasicMaterial({color:0x77ccff,transparent:true,opacity:.06,
+			blending:t.AdditiveBlending,depthWrite:false,side:t.BackSide})));
+
+	return group;
+}
+
+function updateWater(group, time, index) {
+	group.children.forEach(child => {
+		if(child.userData.isWaterBody){
+			let pos=child.geometry.attributes.position.array;
+			let orig=child.userData.origPos;
+			for(let i=0;i<pos.length;i+=3){
+				let ox=orig[i],oy=orig[i+1],oz=orig[i+2];
+				let len=Math.sqrt(ox*ox+oy*oy+oz*oz)||1;
+				let nx=ox/len,ny=oy/len,nz=oz/len;
+				let wave = 1
+					+ Math.sin(nx*4.2+time*1.7+index)*.11
+					+ Math.sin((ny+nz)*5.4+time*1.25)*.09
+					+ Math.cos((nx-nz)*3.2+time*.9)*.07;
+				pos[i]=nx*len*wave;
+				pos[i+1]=ny*len*(1+Math.sin(time*1.1+nx*2)*.08);
+				pos[i+2]=nz*len*wave*.7;
+			}
+			child.geometry.attributes.position.needsUpdate=true;
+			child.rotation.z=Math.sin(time*.45+index)*.12;
+		}
+		if(child.userData.isWaterCore){
+			child.scale.setScalar(1+Math.sin(time*2.4+index)*.18);
+			child.rotation.y=time*.35;
+		}
+		if(child.userData.isWaterStream){
+			let pos=child.geometry.attributes.position.array;
+			let s=child.userData.streamIndex;
+			let pts=child.userData.streamPts;
+			let phase=index*.7+s*.9;
+			for(let i=0;i<pts;i++){
+				let u=i/(pts-1);
+				let a=u*Math.PI*2*(1.15+s*.08)+time*(.55+s*.04)+phase;
+				let r=(.18+Math.sin(u*Math.PI)*.72)*child.parent.userData.waterSize;
+				let drift=Math.sin(time*.7+u*5+s)*child.parent.userData.waterSize*.12;
+				pos[i*3]=Math.cos(a)*r+drift;
+				pos[i*3+1]=(u-.5)*child.parent.userData.waterSize*1.25+Math.sin(a*1.7)*child.parent.userData.waterSize*.12;
+				pos[i*3+2]=Math.sin(a)*r*.32+Math.cos(time+u*8+s)*child.parent.userData.waterSize*.08;
+			}
+			child.geometry.attributes.position.needsUpdate=true;
+		}
+		if(child.userData.isWaterRipple){
+			let r=(time*.45+child.userData.rippleIndex*.25+index*.13)%1;
+			child.scale.setScalar(.45+r*1.75);
+			child.material.opacity=(1-r)*.24;
+			child.rotation.z=time*.18+child.userData.rippleIndex;
+			child.position.y=(r-.5)*child.parent.userData.waterSize*.72;
+		}
+		if(child.userData.isWaterSpray){
+			child.rotation.y=time*.22+index;
+			child.rotation.z=Math.sin(time*.6+index)*.08;
+		}
+	});
+}
+
+// ── LIGHTNING ─────────────────────────────────────────────────────────────────
+const BOLT_DEPTH=7, SEGS_PER_BOLT=1<<7;
+const BOLTS_MAIN=1, BOLTS_MID=3, BOLTS_THIN=4;
+const TOTAL_SEGS=(BOLTS_MAIN+BOLTS_MID+BOLTS_THIN)*SEGS_PER_BOLT;
+
+function genBolt(x1,y1,z1,x2,y2,z2,depth,disp,arr,idx){
+	if(depth===0){arr[idx]=x1;arr[idx+1]=y1;arr[idx+2]=z1;arr[idx+3]=x2;arr[idx+4]=y2;arr[idx+5]=z2;return idx+6;}
+	let mx=(x1+x2)*.5+(Math.random()-.5)*disp;
+	let my=(y1+y2)*.5+(Math.random()-.5)*disp;
+	let mz=(z1+z2)*.5+(Math.random()-.5)*disp*.35;
+	let nd=disp*.58;
+	idx=genBolt(x1,y1,z1,mx,my,mz,depth-1,nd,arr,idx);
+	return genBolt(mx,my,mz,x2,y2,z2,depth-1,nd,arr,idx);
+}
+
+function makeLightningObject(colorMain, colorMid, colorThin) {
+	function makeLayer(color, boltCount, opacity){
+		let geo=new t.BufferGeometry();
+		geo.setAttribute('position',new t.BufferAttribute(new Float32Array(boltCount*SEGS_PER_BOLT*6),3));
+		geo.setDrawRange(0, boltCount*SEGS_PER_BOLT*2);
+		let lines=new t.LineSegments(geo,
+			new t.LineBasicMaterial({color,transparent:true,opacity,blending:t.AdditiveBlending,depthWrite:false}));
+		lines.userData.boltCount=boltCount;
+		return lines;
+	}
+	let beamGeo=new t.BufferGeometry();
+	beamGeo.setAttribute('position',new t.BufferAttribute(new Float32Array(6),3));
+	let beam=new t.Line(beamGeo,
+		new t.LineBasicMaterial({color:0xffffff,transparent:true,opacity:.4,blending:t.AdditiveBlending,depthWrite:false}));
+	beam.userData.isBeam=true;
+
+	let group=new t.Group();
+	group.add(makeLayer(colorMain,  BOLTS_MAIN, .95));
+	group.add(makeLayer(colorMid,   BOLTS_MID,  .55));
+	group.add(makeLayer(colorThin,  BOLTS_THIN, .35));
+	group.add(beam);
+	return group;
+}
+
+function writeBolts(group, x1,y1, x2,y2, dist) {
+	let disp=dist*.28;
+	group.children.forEach(child=>{
+		if(child.userData.isBeam){
+			let p=child.geometry.attributes.position.array;
+			p[0]=x1;p[1]=y1;p[2]=0;p[3]=x2;p[4]=y2;p[5]=0;
+			child.geometry.attributes.position.needsUpdate=true; return;
+		}
+		let pos=child.geometry.attributes.position.array;
+		let count=child.userData.boltCount;
+		let idx=0;
+		for(let b=0;b<count;b++){
+			let bd=disp*(1-b*.15);
+			let jx1=x1+(Math.random()-.5)*dist*.04, jy1=y1+(Math.random()-.5)*dist*.04;
+			let jx2=x2+(Math.random()-.5)*dist*.04, jy2=y2+(Math.random()-.5)*dist*.04;
+			idx=genBolt(jx1,jy1,0,jx2,jy2,0,BOLT_DEPTH,bd,pos,idx);
+		}
+		child.geometry.attributes.position.needsUpdate=true;
+	});
+}
+
+// ── HELIX ─────────────────────────────────────────────────────────────────────
+const HELIX_PTS = 100;
+const HELIX_RUNGS = 24;
+
+function makeHelixObject(colorA, colorB) {
+	let group = new t.Group();
+	function makeStrand(color, phase) {
+		let geo = new t.BufferGeometry();
+		geo.setAttribute('position', new t.BufferAttribute(new Float32Array(HELIX_PTS*3), 3));
+		let line = new t.Line(geo,
+			new t.LineBasicMaterial({color, transparent:true, opacity:.9,
+				blending:t.AdditiveBlending, depthWrite:false}));
+		line.userData.helixPhase = phase;
+		line.userData.isStrand = true;
+		group.add(line);
+	}
+	makeStrand(colorA, 0);
+	makeStrand(colorB, Math.PI);
+
+	// glow duplicate (thicker illusion)
+	makeStrand(colorA, 0);
+	let last = group.children[group.children.length-1];
+	last.material.opacity = 0.2;
+	last.userData.isGlow = true;
+
+	// rungs
+	let rGeo = new t.BufferGeometry();
+	rGeo.setAttribute('position', new t.BufferAttribute(new Float32Array(HELIX_RUNGS*6), 3));
+	let rungs = new t.LineSegments(rGeo,
+		new t.LineBasicMaterial({color:0xffffff, transparent:true, opacity:.25,
+			blending:t.AdditiveBlending, depthWrite:false}));
+	rungs.userData.isRungs = true;
+	group.add(rungs);
+
+	return group;
+}
+
+function writeHelix(group, x1,y1, x2,y2, time) {
+	let dx=x2-x1, dy=y2-y1;
+	let len=Math.sqrt(dx*dx+dy*dy)||1;
+	let px=-dy/len, py=dx/len;
+	let radius=Math.min(len*.1, 55);
+	let turns=4, spin=1.8;
+
+	group.children.forEach(child=>{
+		if(child.userData.isStrand||child.userData.isGlow){
+			let phase=child.userData.helixPhase;
+			let pos=child.geometry.attributes.position.array;
+			for(let i=0;i<HELIX_PTS;i++){
+				let tn=i/(HELIX_PTS-1);
+				let angle=tn*turns*Math.PI*2+time*spin+phase;
+				pos[i*3]  =x1+dx*tn + px*Math.cos(angle)*radius;
+				pos[i*3+1]=y1+dy*tn + py*Math.cos(angle)*radius;
+				pos[i*3+2]=Math.sin(angle)*radius*0.6;
+			}
+			child.geometry.attributes.position.needsUpdate=true;
+		}
+		if(child.userData.isRungs){
+			let pos=child.geometry.attributes.position.array;
+			for(let i=0;i<HELIX_RUNGS;i++){
+				let tn=(i+.5)/HELIX_RUNGS;
+				let angle=tn*turns*Math.PI*2+time*spin;
+				let cx=x1+dx*tn, cy=y1+dy*tn;
+				let r=radius;
+				pos[i*6]  =cx+px*Math.cos(angle)*r;
+				pos[i*6+1]=cy+py*Math.cos(angle)*r;
+				pos[i*6+2]=Math.sin(angle)*r*.6;
+				pos[i*6+3]=cx+px*Math.cos(angle+Math.PI)*r;
+				pos[i*6+4]=cy+py*Math.cos(angle+Math.PI)*r;
+				pos[i*6+5]=Math.sin(angle+Math.PI)*r*.6;
+			}
+			child.geometry.attributes.position.needsUpdate=true;
+		}
+	});
+}
+
+// ── BUTTONS ───────────────────────────────────────────────────────────────────
+function injectButtonStyles(){
+	if(document.getElementById('_btnStyle')) return;
+	let s=document.createElement('style');
+	s.id='_btnStyle';
+	s.textContent=`
+		.sceneBtn {
+			position: fixed; right: 18px;
+			background: rgba(0,0,0,0.8);
+			border: 1.5px solid currentColor;
+			padding: 9px 22px;
+			font-size: 12px; font-family: monospace;
+			cursor: pointer; z-index: 9999;
+			border-radius: 4px; letter-spacing: 3px; text-transform: uppercase;
+			transition: transform .15s, opacity .15s;
+			user-select: none;
+		}
+		.sceneBtn:hover { transform: scale(1.06); opacity:.75; }
+		.sceneBtn:active { transform: scale(.97); }
+		#typeBtn { top: 18px; }
+		#connBtn { top: 60px; }
+	`;
+	document.head.appendChild(s);
+}
+
+function getWinType(winId){ return localStorage.getItem('wt_'+winId)||'ameba'; }
+function setWinType(winId, type){ localStorage.setItem('wt_'+winId, type); }
+function nextWinType(type){
+	let types=['ameba','cube','water'];
+	return types[(types.indexOf(type)+1)%types.length];
+}
+function getConnType(){ return localStorage.getItem('connType')||'raio'; }
+function setConnType(type){ localStorage.setItem('connType', type); }
+
+function initTypeButton(winId, colorCss, onToggle) {
+	injectButtonStyles();
+	let btn=document.createElement('button');
+	btn.id='typeBtn';
+	btn.className='sceneBtn';
+	btn.style.color=colorCss;
+	btn.textContent=getWinType(winId);
+	btn.onclick=()=>{
+		let next=nextWinType(getWinType(winId));
+		setWinType(winId, next);
+		btn.textContent=next;
+		onToggle();
+	};
+	document.body.appendChild(btn);
+	return btn;
+}
+
+function initConnButton(colorCss, onToggle) {
+	let btn=document.createElement('button');
+	btn.id='connBtn'; btn.className='sceneBtn';
+	btn.style.color=colorCss;
+	btn.textContent=getConnType();
+	btn.onclick=()=>{
+		let next=getConnType()==='raio'?'helix':'raio';
+		setConnType(next);
+		btn.textContent=next;
+		onToggle();
+	};
+	document.body.appendChild(btn);
+	return btn;
+}
+
+// ── lightning colors based on object types ────────────────────────────────────
+function lightningColors(typeA, typeB){
+	if(typeA==='cube'&&typeB==='cube')   return [0xffffff, 0x44ffff, 0xaa44ff];
+	if(typeA==='ameba'&&typeB==='ameba') return [0x88ff44, 0xffff00, 0x44ff88];
+	if(typeA==='water'&&typeB==='water') return [0x99ddff, 0x44ffff, 0xffffff];
+	return [0xff44ff, 0xff8844, 0x8844ff]; // mixed
+}
+
+// ── SCENE ─────────────────────────────────────────────────────────────────────
+if(new URLSearchParams(window.location.search).get("clear")) {
+	localStorage.clear();
+} else {
+	document.addEventListener("visibilitychange",()=>{
+		if(document.visibilityState!='hidden'&&!initialized) init();
+	});
+	window.onload=()=>{ if(document.visibilityState!='hidden') init(); };
+
+	function init(){
+		initialized=true;
+		setTimeout(()=>{
+			setupScene();
+			setupWindowManager();
+			resize();
+			updateWindowShape(false);
+			render();
+			window.addEventListener('resize',resize);
+		},500);
+	}
+
+	function setupScene(){
+		camera=new t.OrthographicCamera(0,0,window.innerWidth,window.innerHeight,-10000,10000);
+		camera.position.z=2.5;
+		scene=new t.Scene();
+		scene.background=new t.Color(0x000000);
+		scene.add(camera);
+		renderer=new t.WebGLRenderer({antialias:true});
+		renderer.setPixelRatio(pixR);
+		world=new t.Object3D();
+		scene.add(world);
+		renderer.domElement.setAttribute("id","scene");
+		document.body.appendChild(renderer.domElement);
+	}
+
+	function setupWindowManager(){
+		windowManager=new WindowManager();
+		windowManager.setWinShapeChangeCallback(updateWindowShape);
+		windowManager.setWinChangeCallback(windowsUpdated);
+		windowManager.init({});
+		thisWinId=windowManager.getThisWindowID();
+
+		// rebuild when ANY window changes type or conn style
+		window.addEventListener('storage', (e) => {
+			if (e.key && (e.key.startsWith('wt_') || e.key==='connType')) buildScene();
+		});
+		// find this window's index for color
+		let wins=windowManager.getWindows();
+		let idx=wins.findIndex(w=>w.id===thisWinId);
+		let colorCss=COLORS_CSS[Math.max(0,idx)%COLORS_CSS.length];
+		typeBtn=initTypeButton(thisWinId, colorCss, buildScene);
+		initConnButton(colorCss, buildScene);
+		windowsUpdated();
+	}
+
+	function windowsUpdated(){ buildScene(); }
+
+	function buildScene(){
+		winGroups.forEach(g=>world.remove(g));
+		lightningGroups.forEach(lg=>world.remove(lg.group));
+		winGroups=[]; lightningGroups=[];
+
+		let wins=windowManager.getWindows();
+
+		for(let i=0;i<wins.length;i++){
+			let win=wins[i];
+			let color=COLORS[i%COLORS.length];
+			let size=110+i*15;
+			let type=getWinType(win.id);
+
+				let obj=type==='ameba'
+					? createAmoeba(color, size)
+					: type==='water'
+						? createWater(color, size, i)
+						: createTesseract(color, size, i);
+			obj.position.x=win.shape.x+win.shape.w*.5;
+			obj.position.y=win.shape.y+win.shape.h*.5;
+			obj.userData.type=type;
+			world.add(obj);
+			winGroups.push(obj);
+		}
+
+		let connType=getConnType();
+		for(let i=0;i<wins.length-1;i++){
+			let typeA=getWinType(wins[i].id);
+			let typeB=getWinType(wins[i+1].id);
+			let lg;
+			if(connType==='helix'){
+				lg=makeHelixObject(COLORS[i%COLORS.length], COLORS[(i+1)%COLORS.length]);
+			} else {
+				let [cMain,cMid,cThin]=lightningColors(typeA,typeB);
+				lg=makeLightningObject(cMain,cMid,cThin);
+			}
+			world.add(lg);
+			lightningGroups.push({group:lg, a:i, b:i+1, conn:connType});
+		}
+
+		// update button text (may have changed via other window)
+		if(typeBtn&&thisWinId) typeBtn.textContent=getWinType(thisWinId);
+	}
+
+	function updateWindowShape(easing=true){
+		sceneOffsetTarget={x:-window.screenX,y:-window.screenY};
+		if(!easing) sceneOffset=sceneOffsetTarget;
+	}
+
+	function render(){
+		let time=getTime();
+		windowManager.update();
+		updateWindowShape();
+
+		sceneOffset.x=sceneOffsetTarget.x;
+		sceneOffset.y=sceneOffsetTarget.y;
+		world.position.x=sceneOffset.x;
+		world.position.y=sceneOffset.y;
+
+		let wins=windowManager.getWindows();
+
+		for(let i=0;i<winGroups.length;i++){
+			let group=winGroups[i];
+			let win=wins[i];
+			group.position.x=win.shape.x+win.shape.w*.5;
+			group.position.y=win.shape.y+win.shape.h*.5;
+
+			if(group.userData.type==='ameba'){
+				updateAmoeba(group,time,i);
+				let pulse=1+Math.sin(time*1.8+i)*0.08;
+				group.scale.setScalar(pulse);
+				} else if(group.userData.type==='water'){
+					updateWater(group,time,i);
+					let pulse=1+Math.sin(time*1.35+i*.9)*.055;
+					group.scale.setScalar(pulse);
+			} else {
+				updateTesseract(group,time);
+				group.children.forEach(c=>{
+					if(c.userData.isGalaxy) c.rotation.z=time*.08;
+					if(c.userData.isVortex){c.rotation.y=time*.5;c.rotation.x=time*.3;}
+				});
+				let pulse=1+Math.sin(time*2.8+i*1.7)*.06;
+				group.scale.setScalar(pulse);
+			}
+		}
+
+		for(let lg of lightningGroups){
+			let wA=wins[lg.a],wB=wins[lg.b];
+			if(!wA||!wB) continue;
+			let ax=wA.shape.x+wA.shape.w*.5, ay=wA.shape.y+wA.shape.h*.5;
+			let bx=wB.shape.x+wB.shape.w*.5, by=wB.shape.y+wB.shape.h*.5;
+			let dist=Math.sqrt((bx-ax)**2+(by-ay)**2);
+			if(lg.conn==='helix') writeHelix(lg.group,ax,ay,bx,by,time);
+			else writeBolts(lg.group,ax,ay,bx,by,dist);
+		}
+
+		renderer.render(scene,camera);
+		requestAnimationFrame(render);
+	}
+
+	function resize(){
+		let w=window.innerWidth,h=window.innerHeight;
+		camera=new t.OrthographicCamera(0,w,0,h,-10000,10000);
+		camera.updateProjectionMatrix();
+		renderer.setSize(w,h);
+	}
+}
